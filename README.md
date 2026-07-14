@@ -1,335 +1,160 @@
-# FDE Onsite: Appeal Letter Assistant for Prior-Authorization Denials
+# Appeal Letter Assistant
 
-> **Exercise brief is also published as a gist:**
-> https://gist.github.com/sunjaymouli/0bcd846966eb0e961361270aeadaf239
+An assistant that takes a payer medical policy, a lab test requisition, and its attached
+clinical document, evaluates whether a denied test meets the policy's medical-necessity
+criteria, and drafts a cited, payer-ready appeal letter.
 
-## Overview
+Built for the exercise described in [`EXERCISE.md`](EXERCISE.md). For a function-by-function
+walkthrough of how a request actually flows through the system, see
+[`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-Today, you'll build a small AI-powered application using the **Vercel AI SDK**.
+## Setup
 
-Your goal is to create an **Appeal Letter Assistant**: an assistant that helps a user read a
-payer's medical policy and a test requisition (with its attached clinical document), reason
-about whether the ordered test meets the policy's medical-necessity criteria, and generate a
-payer-ready **appeal letter** that responds to a denial.
+Requirements: Node.js 18+.
 
-The project is intentionally scoped. We are not looking for a production-grade clinical or
-coverage system. We care about seeing how you build a useful, working product, how you
-structure your code, and how you explain your decisions.
-
-Denials are dense and repetitive, but they turn on a small amount of reasoning that is easy
-to lose: which policy criteria apply, which are actually met, what specific evidence in the
-chart supports each one, and how to rebut the payer's stated reason. A good appeal makes that
-reasoning explicit and cites its sources. Your assistant should help a user produce exactly
-that, and should make it clear which claims are backed by the source documents and which are
-inferred.
-
-The Vercel AI SDK is a TypeScript toolkit for building AI applications and agents. It supports
-text generation, streaming responses, structured outputs, and tool calling. For this exercise,
-we will provide an OpenAI API key to use with the SDK. ([AI SDK][1])
-
-## Schedule
-
-We'll discuss the project around **10:00am**.
-
-You'll have the day to build.
-
-By **5:00pm**, you should have a local application running and be ready to demo it.
-
-## Project
-
-Build a local web app that helps a user generate or improve an **appeal letter** for a denied
-test requisition.
-
-The app should let a user chat with an AI assistant. The assistant should be able to inspect
-the payer policy, the requisition, and the attached clinical document, then use that context
-to answer questions or produce the appeal letter.
-
-We provide an example **case packet** (see [`data/`](data)). It includes a payer medical
-policy, a lab test requisition, and an attached clinical genetics consultation note. The
-requisition also contains the payer's prior-authorization determination — in this case, a
-**denial** — with the stated reason and the appeal instructions.
-
-The real problem is that specialists need to map a payer's criteria onto specific clinical
-evidence and produce a defensible, cited appeal letter — not just free text. The assistant
-should do that mapping and show its work.
-
-Example user prompts:
-
-```txt
-Does this test meet the policy's medical necessity criteria?
+```bash
+npm install
 ```
 
-```txt
-Generate an appeal letter for this denial.
+Add your OpenAI API key to `.env.local` (already gitignored):
+
+```
+OPENAI_TOKEN=sk-...
 ```
 
-```txt
-Which criteria are met, which are not, and which are unclear?
+Run the app:
+
+```bash
+npm run dev
 ```
 
-```txt
-What clinical evidence supports medical necessity, and where is it documented?
+Open [http://localhost:3000](http://localhost:3000).
+
+## Architecture
+
+This is deliberately **not** an autonomous agent that re-reads the case packet and re-derives
+everything from scratch on every chat turn. The reasoning-heavy work happens **once per step**,
+inside a bounded tool-calling chat that produces a reusable structured object; deterministic
+code handles everything else — loading, parsing, formatting, and verification.
+
+```
+Local case packet (data/, or your uploads)
+        │
+        ▼
+Deterministic loaders + validators             src/lib/data.ts
+        │
+        ▼
+Step 2 — bounded tool-calling chat             src/app/api/analysis-chat, src/lib/analysis-tools.ts
+  tools: listDocuments, readDocument,
+  getPolicyCriteria, identifyDenialReason,
+  recordCaseAnalysis (validates + verifies
+  citations, or rejects with an error the
+  model must fix and retry)
+        │
+        ▼
+Deterministic citation verification            src/lib/citations.ts
+  (resolves each cited field path against
+  the real document; flags unverified ones)
+        │
+        ▼
+CaseAnalysis object — held in React state,     src/app/page.tsx
+not persisted server-side
+        │
+        ├──────────────► Rendered inline in the Step 2 chat as it's produced
+        │
+        ▼
+Deterministic header/footer + ONE AI call      src/lib/letter.ts
+  for the narrative body, sent by the client
+  with each request (grounded only in the
+  analysis, not raw documents)
+        │
+        ▼
+AppealLetter object — again just React state
+        │
+        ▼
+Rendered inline in the Step 2 chat — revise / download
 ```
 
-```txt
-What is the payer's stated reason for denial, and how should we rebut it?
-```
-
-```txt
-Improve this appeal letter and explain what changed.
-```
-
-## Requirements
-
-By the end of the day, your app should:
-
-1. Run locally with clear setup instructions.
-2. Use the **Vercel AI SDK** for model interaction.
-3. Use the provided OpenAI API key for model calls.
-4. Provide a simple chat-style interface.
-5. Operate on the provided local case packet in [`data/`](data).
-6. Implement at least **two tools** that the assistant can use.
-
-Suggested tools:
-
-```txt
-listDocuments
-readDocument
-readPolicy
-extractPolicyCriteria
-readRequisition
-readClinicalDocument
-mapEvidenceToCriteria
-identifyDenialReason
-findEvidence
-draftAppealLetter
-saveAppealLetter
-```
-
-The AI SDK supports tool calling through functions such as `generateText` and `streamText`;
-tools can include descriptions, input schemas, and async execute functions. ([AI SDK][2])
-
-7. The assistant should use context from the case packet when answering.
-8. The assistant should be able to generate an appeal-letter draft or suggest improvements.
-9. The appeal letter should capture case-specific reasoning, including the governing policy,
-   a criterion-by-criterion analysis, citations to the clinical documentation, and a rebuttal
-   of the payer's stated denial reason.
-10. Show enough information in the UI that a user can understand what happened. For example:
-
-    * which documents were read
-    * which tools were called
-    * which policy criteria were evaluated, and the met / not-met / unclear status of each
-    * what evidence was cited, and from which document
-    * what was directly supported by the source documents versus inferred
-    * what open questions or missing documentation were recorded
-
-## Appeal Letter
-
-The exact format is up to you, but the generated appeal letter should capture more than a
-restatement of the denial.
-
-A useful appeal letter might include:
-
-```txt
-date and payer appeals address
-patient / member identifiers (name, member ID, DOB)
-claim / prior-authorization / denial reference number
-test requested and CPT codes
-governing policy (number, title, effective date)
-summary of the payer's stated denial reason
-statement of medical necessity
-criterion-by-criterion analysis mapped to specific evidence
-citations to the clinical documentation (which note, which finding)
-rebuttal of the denial rationale
-supporting clinical evidence summary
-requested action (overturn the denial / authorize the test)
-enclosures list
-ordering provider signature block
-```
-
-You should make it clear which parts of the letter are directly supported by the source
-documents and which parts are inferred by the assistant.
-
-## The Case Packet
-
-The provided files live in [`data/`](data):
-
-* [`policy.md`](data/policy.md) — the payer medical policy. Coverage rationale (the
-  medical-necessity criteria), definitions, applicable CPT codes, and documentation
-  requirements. This is the standard the appeal must satisfy.
-* [`requisition.json`](data/requisition.json) — the lab test requisition: patient, insurance,
-  ordering provider, the ordered test and CPT codes, the diagnosis/indication, the attached
-  documents, and the `priorDetermination` block containing the **denial** (reason, reference
-  number, and appeal instructions).
-* [`clinical-document.json`](data/clinical-document.json) — the clinical genetics
-  consultation note attached to the requisition. This is where the supporting evidence lives:
-  history, prior workup, exam findings, developmental assessment, and the plan.
-
-> **Synthetic data.** The patient, provider, lab, and denial are fictional. The policy is a
-> condensed excerpt of a public payer medical policy, included as reference material. Don't
-> use any of this for real decisions.
-
-## What You Do Not Need to Build
-
-You do **not** need to build:
-
-* authentication
-* deployment
-* multi-user support
-* a production-grade agent runtime
-* EHR, clearinghouse, or payer-portal integration
-* actual electronic submission or faxing of the appeal
-* HIPAA/PHI-grade compliance controls
-* clinical decision-making beyond applying the provided policy
-* arbitrary shell command execution
-* complex sandboxing
-* vector search
-* support for every possible payer policy or denial type
-
-Focus on a small, useful, working product.
-
-## Suggested User Flow
-
-One possible flow:
-
-1. User opens the app.
-2. User sees a chat box.
-3. User asks: "Generate an appeal letter for this denial."
-4. The assistant lists the documents in the case packet.
-5. The assistant reads the policy, the requisition, and the attached clinical document.
-6. The assistant extracts the policy's medical-necessity criteria.
-7. The assistant maps each criterion to specific evidence in the clinical document and marks
-   it met, not met, or unclear.
-8. The assistant identifies the payer's stated denial reason.
-9. The assistant produces an appeal-letter draft that cites the policy and the evidence and
-   rebuts the denial.
-10. The UI shows which documents, criteria, and evidence were used.
-11. User asks a follow-up or corrects an assumption.
-12. The assistant updates the letter.
-
-You are welcome to design a different flow if you think it is better.
-
-## Stretch Goals
-
-Once the base app works, add one or more features that make the product more useful.
-
-Possible stretch features:
-
-* Criteria coverage table (met / not met / unclear, each with its supporting evidence)
-* Citations that link each argument back to the source document and field
-* Confidence labels for inferred logic
-* A "missing evidence" checklist: what documentation would strengthen the appeal
-* Denial-reason tracker that maps each stated reason to a specific rebuttal
-* "Regenerate this section" button
-* Letter preview (Markdown) and export to PDF or DOCX
-* Save the generated letter to disk
-* Diff view before saving changes
-* Multiple letter modes:
-
-  * prior-authorization appeal
-  * post-service claim appeal
-  * peer-to-peer review preparation
-  * standalone letter of medical necessity
-* Policy effective-date / version checks against the service date
-* Handling an "unclear" or unmet criterion honestly rather than overstating the case
-* Persistent chat history
-* Display tool calls in a timeline
-* Better error handling for missing files or malformed documents
-* Basic tests for your document-reading and persistence tools
-
-We prefer a small number of polished, working features over many incomplete ones.
-
-## Technical Notes
-
-Use the OpenAI API key we provide for model calls.
-
-You may use any app framework, but we recommend keeping it simple. A Next.js app is a
-reasonable choice, but not required.
-
-You may use AI coding assistants or code generation tools. That is allowed. You are
-responsible for understanding, explaining, and debugging the code you submit.
-
-Please avoid destructive file operations unless you implement a clear preview or confirmation
-step.
-
-The assistant does not need to submit anything to a payer. Reading the documents and
-generating the letter is enough for this exercise.
-
-## Deliverables
-
-By 5:00pm, please have:
-
-1. A running local app.
-2. A README with setup instructions.
-3. A short explanation of what you built.
-4. A generated appeal letter for the provided case.
-5. Notes on any known limitations.
-6. A demo flow you can walk through.
-7. Code you are prepared to explain.
-
-## Demo Expectations
-
-In the demo, we'll ask you to:
-
-1. Start the app locally.
-2. Show the main user flow.
-3. Ask the assistant to inspect the case packet.
-4. Generate or improve an appeal letter.
-5. Explain how your tools work.
-6. Walk through the code structure.
-7. Discuss how you separated source-backed facts from assumptions.
-8. Discuss what you would improve with more time.
-
-## What We're Looking For
-
-We'll evaluate the project across several dimensions:
-
-### Product thinking
-
-Did you build something useful and understandable?
-
-### Payer-policy and medical-necessity reasoning
-
-Did you correctly extract the policy criteria, map them to specific evidence in the clinical
-document, identify the payer's stated denial reason, and handle unmet or uncertain criteria
-honestly rather than overstating the case?
-
-### Execution
-
-Does the app run? Does the main flow work?
-
-### AI SDK usage
-
-Did you use the SDK thoughtfully, especially around prompts, tools, structured outputs, and
-model interaction?
-
-### Appeal letter usefulness
-
-Does the generated letter make a defensible, well-cited medical-necessity argument that a
-reviewer could act on?
-
-### Code quality
-
-Is the code organized, readable, and reasonably maintainable?
-
-### User experience
-
-Can a user understand what the assistant is doing?
-
-### Error handling
-
-Does the app handle common failure cases gracefully?
-
-### Communication
-
-Can you explain your implementation, tradeoffs, and next steps?
-
-## Final Note
-
-The goal is not to build the most complex agent possible.
-
-The goal is to build a focused, working Appeal Letter Assistant that uses AI, a payer policy,
-and clinical context to help a user produce a defensible, well-cited appeal.
-
-[1]: https://ai-sdk.dev/docs/introduction "AI SDK by Vercel"
-[2]: https://ai-sdk.dev/docs/foundations/tools "Foundations: Tools"
+Step 2 **is** the chatbot — there's no separate summary panel bolted on top of it. An empty
+transcript shows a **Start Analysis** button; once started it calls real tools (visible inline —
+"Reading policy…", "Extracting policy criteria…", "Identifying denial reason…"), renders the
+recorded analysis as a rich card inside its own chat bubble once done, and stays open afterward
+so you can ask questions, draft the appeal letter, or request revisions — all the case data lives
+behind tool calls, not pre-loaded into the page. Each individual message is a bounded run (capped
+at 16 steps) that, when producing a fresh analysis, ends in exactly one `recordCaseAnalysis`
+call. That tool's `execute` function is where the citation verification and completeness checks
+(every criterion assessed, every denial point rebutted) happen — deterministically, not trusted
+from the model's text. If the submission is incomplete, `recordCaseAnalysis` throws a specific
+error back at the model, which gets a chance to fix it and call it again, rather than silently
+accepting bad output.
+
+Letter drafting lives in the same chat via `draftAppealLetter` / `reviseLetter` tools: the
+header/footer/identifiers are template-interpolated from the requisition (never AI-generated),
+and the model only drafts the narrative body, grounded in the `CaseAnalysis` object the client
+sends with each request — not the raw case packet.
+
+Nothing here is cached or persisted server-side — the analysis and letter live in the browser's
+React state for the session, and get sent explicitly to whichever API call needs them. See
+"What this trades away" in [`ARCHITECTURE.md`](ARCHITECTURE.md) for the consequence of that.
+
+### Case packet handling
+
+The exercise's sample case packet lives in [`data/`](data). The app supports actually
+uploading your own copies of the three documents (Step 1) — uploads are validated loosely (the
+policy must look roughly like a medical policy; the requisition/clinical document must be JSON
+with the expected top-level shape) and stored in `uploaded/` (gitignored), which transparently
+overrides the sample files.
+
+### Policy criteria extraction: two modes
+
+Step 2 has a toggle for how the `getPolicyCriteria` tool extracts the policy's criteria:
+
+- **Markdown parsing** (`src/lib/policy-criteria.ts`) — free, instant, deterministic. Scans every
+  heading section for one that reads like a criteria list (a phrase like "medically necessary
+  when...") and parses whichever such section has the most lettered/numbered top-level bullets.
+  Generalized past any single policy's exact heading text, but still fundamentally a markdown-
+  structure heuristic — it won't work on a policy with no headings/bullets at all.
+- **AI parsing** (`src/lib/policy-criteria-ai.ts`) — a model call that reads the policy prose
+  directly and identifies the criteria, with no assumption about formatting. Each extracted
+  criterion's text is checked with the same word-overlap heuristic used for evidence citations,
+  so a fabricated extraction gets caught rather than trusted. Use this for a policy the markdown
+  parser can't handle.
+
+## UI flow
+
+1. **Upload** — attach or confirm the three case packet documents.
+2. **Analysis** — chat with the assistant as it works: watch its tool calls, review the criteria
+   coverage table (status + cited evidence + a ✓/⚠ verified flag per citation), the payer's
+   denial broken into itemized points, the rebuttal mapped to each point, and any missing-
+   documentation notes — then draft or revise the appeal letter in the same chat and download
+   it as DOCX or PDF.
+
+## Demo flow
+
+1. Open the app; Step 1 shows the three sample documents already attached — click Continue (or
+   upload your own copies first).
+2. Click **Start Analysis** and watch the Step 2 chat: it reads the case packet, extracts the
+   policy criteria, and records its analysis. Review the criteria table and the denial→rebuttal
+   mapping, then try asking it something, e.g. "which criterion has the weakest evidence?" or
+   "redo this focusing more on criterion C."
+3. Ask in chat to draft the appeal letter. Review the letter card inline.
+4. Ask for a revision, e.g. "strengthen the rebuttal for point 2."
+5. Click **Download DOCX** or **Download PDF** on the letter card.
+
+## Known limitations
+
+- This OpenAI org has Zero Data Retention enabled, so every `streamText`/`generateText` call
+  sets `providerOptions: { openai: { store: false } }`. Without it, the AI SDK's Responses API
+  provider optimizes multi-turn requests by referencing a previous turn's server-stored item id
+  instead of resending its content — which fails with "Item ... not found" the moment a later
+  message in the same chat references anything from an earlier turn, since OpenAI never actually
+  stored it. If you fork this against a non-ZDR org, `store: false` is still safe (just slightly
+  more tokens per request) — no need to remove it.
+- The markdown criteria parser is still a best-effort heuristic — it can pick the wrong section
+  on an oddly-structured policy, or find nothing at all. Switch to AI parsing when that happens.
+- Citation verification is a deterministic word-overlap heuristic against the resolved
+  document field, not a proof of correctness — it catches fabricated paths and wildly
+  unrelated quotes, not subtle misreadings.
+- Nothing is persisted server-side — reloading the page mid-session loses the current analysis
+  and letter (Step 2 starts fresh). This is a single-user local dev tool, not a multi-session app.
+- No auth and no actual submission to a payer.

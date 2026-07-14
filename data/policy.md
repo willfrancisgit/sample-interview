@@ -41,7 +41,7 @@ necessary** when **all** of the following criteria are met:
   to determining if WES or WGS is necessary.)
 - **(D)** The test is ordered by a medical geneticist, neonatologist, neurologist,
   immunologist, or developmental pediatrician.
-- **(E)** The clinical presentation includes **one or more** of the following:
+- **(E)** The clinical presentation includes **one** of the following:
   - Multiple Congenital Anomalies affecting at least two different organ systems
   - Intellectual Disability characterized as moderate, severe, or profound, diagnosed by
     18 years of age
